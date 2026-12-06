@@ -133,9 +133,7 @@ namespace SwipeType
                         }
                     }
 
-                    // Row minima cannot decrease, even through transpositions: skipping from an earlier row
-                    // costs at least as much as reaching this row by deletions. The final distance therefore
-                    // cannot fall below this minimum.
+                    // Row minima never decrease, even with transpositions, so the distance is at least this minimum.
                     if (rowMinimum > maxDistance)
                     {
                         return maxDistance + 1;

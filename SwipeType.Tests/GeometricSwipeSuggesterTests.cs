@@ -97,7 +97,7 @@ namespace SwipeType.Tests
                 new[] { "hello", "halo" },
                 new GeometricSwipeSuggester(new[] { "halo", "hello" }).GetSuggestions("heqerqlo", 2).ToArray());
 
-            // Both words are exact ordered matches; the alignment must not charge the second "t" as a missing letter.
+            // The second "t" must not cost a missing letter.
             CollectionAssert.AreEqual(
                 new[] { "letter", "leer" },
                 new GeometricSwipeSuggester(new[] { "leer", "letter" }).GetSuggestions("lkjhytrertrer", 2).ToArray());
@@ -106,7 +106,7 @@ namespace SwipeType.Tests
         [TestMethod]
         public void LengthFilterCountsDoubledLettersOnce()
         {
-            // "bookkeeper" collapses to the 7 letters of "bokeper"; a shorter word that fits must not push it out.
+            // "bookkeeper" collapses to the 7 letters of "bokeper".
             CollectionAssert.AreEqual(
                 new[] { "bokeper", "bookkeeper" },
                 new GeometricSwipeSuggester(new[] { "bokeper", "bookkeeper" }).GetSuggestions("bokeper", int.MaxValue).ToArray());
@@ -189,7 +189,7 @@ namespace SwipeType.Tests
         [TestMethod]
         public void FrequenciesForWordsOutsideTheDictionaryDoNotDiluteBoosts()
         {
-            // If the huge out-of-dictionary value set the scale, "bello" would get a tiny boost and stay second.
+            // An out-of-dictionary maximum must not set the boost scale.
             var suggester = new GeometricSwipeSuggester(
                 new[] { "bello", "hello" },
                 new Dictionary<string, double> { ["bello"] = 1000.0, ["not-in-the-dictionary"] = double.MaxValue });

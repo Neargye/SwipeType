@@ -102,7 +102,7 @@ namespace SwipeType
         internal double[]? Distances { get; }
 
         /// <summary>
-        /// Returns the index of a lower-case key character, or -1 when the key is not on the layout.
+        /// Returns the index of a normalized key character, or -1 when the key is not on the layout.
         /// </summary>
         internal int GetKeyIndex(char character)
         {

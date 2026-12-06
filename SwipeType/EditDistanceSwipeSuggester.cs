@@ -78,8 +78,7 @@ namespace SwipeType
             int rightIndex = FindFirstLengthAtLeast(path.Length);
             int leftIndex = rightIndex - 1;
 
-            // Visit length buckets from the nearest length outwards. The length difference is a lower bound
-            // of the edit distance, so once it exceeds the current worst result no later bucket can enter.
+            // Visit the nearest lengths first; the length difference is a lower bound on the distance.
             while (leftIndex >= 0 || rightIndex < lengthBuckets.Length)
             {
                 int leftDistance = leftIndex >= 0

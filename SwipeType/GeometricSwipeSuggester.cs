@@ -24,10 +24,11 @@ namespace SwipeType
     /// Ranks words by key positions, tolerating imprecise swipes. Recommended for swipe input.
     /// </summary>
     /// <remarks>
-    /// Path characters outside the layout are ignored; words containing them may be omitted.
-    /// Exact ordered matches with matching endpoints rank first; below the estimated minimum length, only if the path
-    /// follows their key transitions. Inexact matches are dropped only below a conservative length bound.
-    /// Within each class, words are ranked by geometric score with the optional frequency boost, then edit distance and spelling.
+    /// Only words whose first and last keys are near the path's ends are considered. Path characters outside the layout
+    /// are ignored; words containing them may be omitted. Exact ordered matches rank first, but a word shorter than the
+    /// estimated length only if the path follows its key transitions. Words much longer than the path, and inexact
+    /// matches below a conservative length bound, are dropped. Within each class, words are ranked by geometric score
+    /// with the optional frequency boost, then edit distance and spelling.
     /// </remarks>
     public sealed class GeometricSwipeSuggester : SwipeSuggester
     {
@@ -38,7 +39,7 @@ namespace SwipeType
         private const double LengthDifferenceWeight = 0.08;
         private const double UnsupportedCharacterCost = 2.0;
         private const double NearbyKeyRadius = 1.25;
-        private const double HalfKeyWidth = 0.5;
+        private const double TransitionMargin = 0.5;
         private const double ExactOrderedMatchBoost = 2.0;
         private const double NearbyOrderedMatchBoost = 1.0;
         private const double OrderedMatchLetterBoost = 0.1;
@@ -133,7 +134,7 @@ namespace SwipeType
             int minimumLength = layout.EstimateMinimumWordLength(path);
             int lengthLowerBound = layout.EstimateWordLengthLowerBound(path);
             int maximumLength = path.Length + 2;
-            // Endpoint-only fallback when no neighbor meets the length estimate.
+            // If no word fits the length limits, rank every endpoint match.
             if (!endpointBuckets.Any(bucket => bucket.Any(entry =>
                 entry.NormalizedWord.Length >= minimumLength && entry.CollapsedLength <= maximumLength)))
             {
@@ -142,7 +143,7 @@ namespace SwipeType
                 maximumLength = int.MaxValue;
             }
 
-            var matchedLetterEnds = new bool[path.Length];
+            var letterMatchedAt = new bool[path.Length];
             var ranks = new MatchRank[endpointBuckets.Sum(bucket => bucket.Length)];
             var counts = new int[(int)MatchRank.Rejected];
             int candidateCount = 0;
@@ -151,7 +152,7 @@ namespace SwipeType
             {
                 foreach (WordEntry entry in bucket)
                 {
-                    MatchRank rank = GetMatchRank(path, pathKeyIndexes, entry, minimumLength, lengthLowerBound, maximumLength, matchedLetterEnds);
+                    MatchRank rank = GetMatchRank(path, pathKeyIndexes, entry, minimumLength, lengthLowerBound, maximumLength, letterMatchedAt);
                     ranks[index++] = rank;
                     if (rank != MatchRank.Rejected)
                     {
@@ -194,7 +195,7 @@ namespace SwipeType
             return top;
         }
 
-        private MatchRank GetMatchRank(string path, int[] pathKeyIndexes, WordEntry entry, int minimumLength, int lengthLowerBound, int maximumLength, bool[] matchedLetterEnds)
+        private MatchRank GetMatchRank(string path, int[] pathKeyIndexes, WordEntry entry, int minimumLength, int lengthLowerBound, int maximumLength, bool[] letterMatchedAt)
         {
             if (entry.CollapsedLength > maximumLength)
             {
@@ -209,7 +210,7 @@ namespace SwipeType
                     return MatchRank.Exact;
                 }
 
-                return FollowsKeyTransitions(pathKeyIndexes, word, matchedLetterEnds) ? MatchRank.ShortExact : MatchRank.ShortExactWithDetour;
+                return FollowsKeyTransitions(pathKeyIndexes, word, letterMatchedAt) ? MatchRank.ShortExact : MatchRank.ShortExactWithDetour;
             }
 
             if (word.Length < lengthLowerBound)
@@ -220,18 +221,16 @@ namespace SwipeType
             return HasNearbyOrderedMatch(pathKeyIndexes, word) ? MatchRank.Nearby : MatchRank.Unordered;
         }
 
-        // Rejects chance subsequences of long swipes: between matched letters the path may cross only the keys
-        // in between, plus half a key. Any occurrence of a letter may match.
-        private bool FollowsKeyTransitions(int[] pathKeyIndexes, string word, bool[] matchedLetterEnds)
+        // Rejects chance subsequences of long swipes: between matched letters the path must stay near their keys.
+        private bool FollowsKeyTransitions(int[] pathKeyIndexes, string word, bool[] letterMatchedAt)
         {
-            // matchedLetterEnds[i]: the letters so far match in order, the current one at i.
             int from = layout.GetKeyIndex(word[0]);
             int to = from;
             bool withinTransition = true;
             for (int i = 0; i < pathKeyIndexes.Length; ++i)
             {
                 withinTransition &= IsWithinTransition(pathKeyIndexes[i], from, to);
-                matchedLetterEnds[i] = withinTransition && pathKeyIndexes[i] == to;
+                letterMatchedAt[i] = withinTransition && pathKeyIndexes[i] == to;
             }
 
             for (int letter = 1; letter < word.Length; ++letter)
@@ -247,11 +246,10 @@ namespace SwipeType
                 withinTransition = false;
                 for (int i = 0; i < pathKeyIndexes.Length; ++i)
                 {
-                    // Both letters' keys lie within the transition.
-                    bool previousLetterEnds = matchedLetterEnds[i];
-                    matchedLetterEnds[i] = withinTransition && pathKeyIndexes[i] == to;
-                    matched |= matchedLetterEnds[i];
-                    withinTransition = previousLetterEnds || (withinTransition && IsWithinTransition(pathKeyIndexes[i], from, to));
+                    bool previousLetterMatched = letterMatchedAt[i];
+                    letterMatchedAt[i] = withinTransition && pathKeyIndexes[i] == to;
+                    matched |= letterMatchedAt[i];
+                    withinTransition = previousLetterMatched || (withinTransition && IsWithinTransition(pathKeyIndexes[i], from, to));
                 }
 
                 if (!matched)
@@ -264,7 +262,7 @@ namespace SwipeType
             withinTransition = false;
             for (int i = 0; i < pathKeyIndexes.Length; ++i)
             {
-                withinTransition = matchedLetterEnds[i] || (withinTransition && IsWithinTransition(pathKeyIndexes[i], from, to));
+                withinTransition = letterMatchedAt[i] || (withinTransition && IsWithinTransition(pathKeyIndexes[i], from, to));
             }
 
             return withinTransition;
@@ -275,8 +273,8 @@ namespace SwipeType
             KeyboardKey key = layout.Keys[keyIndex];
             KeyboardKey from = layout.Keys[fromIndex];
             KeyboardKey to = layout.Keys[toIndex];
-            return key.X >= Math.Min(from.X, to.X) - HalfKeyWidth && key.X <= Math.Max(from.X, to.X) + HalfKeyWidth &&
-                key.Y >= Math.Min(from.Y, to.Y) - HalfKeyWidth && key.Y <= Math.Max(from.Y, to.Y) + HalfKeyWidth;
+            return key.X >= Math.Min(from.X, to.X) - TransitionMargin && key.X <= Math.Max(from.X, to.X) + TransitionMargin &&
+                key.Y >= Math.Min(from.Y, to.Y) - TransitionMargin && key.Y <= Math.Max(from.Y, to.Y) + TransitionMargin;
         }
 
         private List<WordEntry[]> GetEndpointBuckets(string path)
