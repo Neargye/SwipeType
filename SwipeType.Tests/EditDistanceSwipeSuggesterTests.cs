@@ -67,9 +67,19 @@ namespace SwipeType.Tests
         }
 
         [TestMethod]
-        public void BoundedRankingMatchesAnIndependentOracle()
+        public void DisjointCandidatesCanBeRejectedBeforeAllocatingTheMatrix()
         {
-            const string letters = "abcdefghij";
+            string path = new string('a', 50000);
+            var suggester = new EditDistanceSwipeSuggester(new[] { path, new string('b', path.Length) });
+
+            Assert.AreEqual(path, suggester.GetSuggestions(path, 1).Single());
+        }
+
+        [TestMethod]
+        [DataRow("abcdefghij")]
+        [DataRow("aaabáéσ")]
+        public void BoundedRankingMatchesAnIndependentOracle(string letters)
+        {
             var random = new Random(9271);
             string[] words = TestData.CreateWords(random, letters, 500, 1, 15);
             var frequencies = words.Where((_, index) => index % 4 == 0).ToDictionary(word => word, word => (double)(word[0] % 3));

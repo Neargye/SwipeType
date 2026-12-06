@@ -28,6 +28,9 @@ namespace SwipeType
     /// </remarks>
     public sealed class EditDistanceSwipeSuggester : SwipeSuggester
     {
+        // English letters have distinct low five bits; collisions only weaken the pruning.
+        private const int CharacterBucketCount = 32;
+
         private readonly LengthBucket[] lengthBuckets;
 
         /// <summary>
@@ -65,6 +68,13 @@ namespace SwipeType
         {
             var workspace = new TextDistance.Workspace();
             var top = CreateTopCandidateBuffer(maxCount, EditDistanceCandidate.Comparer);
+            var pathCounts = new int[CharacterBucketCount];
+            var remaining = new int[CharacterBucketCount];
+            foreach (char c in path)
+            {
+                ++pathCounts[c & (CharacterBucketCount - 1)];
+            }
+
             int rightIndex = FindFirstLengthAtLeast(path.Length);
             int leftIndex = rightIndex - 1;
 
@@ -87,13 +97,39 @@ namespace SwipeType
 
                 foreach (WordEntry wordEntry in lengthBuckets[bucketIndex].Words)
                 {
-                    // Distances beyond the worst result need not be exact; ties still matter.
+                    string word = wordEntry.NormalizedWord;
                     int maxDistance = top.IsFull ? top.Worst.Distance : int.MaxValue;
-                    top.Add(new EditDistanceCandidate(wordEntry.Word, workspace.GetDistance(path, wordEntry.NormalizedWord, maxDistance), wordEntry.Frequency));
+                    int requiredOverlap = Math.Max(path.Length, word.Length) - maxDistance;
+                    if (requiredOverlap > 0 && !HasEnoughSharedCharacters(word, pathCounts, remaining, requiredOverlap))
+                    {
+                        continue;
+                    }
+
+                    top.Add(new EditDistanceCandidate(wordEntry.Word, workspace.GetDistance(path, word, maxDistance), wordEntry.Frequency));
                 }
             }
 
             return top.FinalizeSortedCandidates().Select(x => x.Word).ToArray();
+        }
+
+        // Each unmatched character of the longer string costs an edit. Ties pass: they may win on frequency.
+        private static bool HasEnoughSharedCharacters(string word, int[] pathCounts, int[] remaining, int requiredOverlap)
+        {
+            Array.Copy(pathCounts, remaining, CharacterBucketCount);
+            foreach (char c in word)
+            {
+                int bucket = c & (CharacterBucketCount - 1);
+                if (remaining[bucket] > 0)
+                {
+                    --remaining[bucket];
+                    if (--requiredOverlap == 0)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
         }
 
         private int FindFirstLengthAtLeast(int length)
