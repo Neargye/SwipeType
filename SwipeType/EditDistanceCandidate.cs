@@ -20,17 +20,18 @@ using System.Collections.Generic;
 namespace SwipeType
 {
     /// <summary>
-    /// A word ranked by edit distance, then frequency, then ordinal spelling.
+    /// A word ranked by edit distance, frequency and spelling within its length preference group.
     /// </summary>
     internal readonly struct EditDistanceCandidate
     {
         internal static readonly IComparer<EditDistanceCandidate> Comparer = Comparer<EditDistanceCandidate>.Create(Compare);
 
-        internal EditDistanceCandidate(string word, int distance, double frequency)
+        internal EditDistanceCandidate(string word, int distance, double frequency, bool belowLengthEstimate = false)
         {
             Word = word;
             Distance = distance;
             Frequency = frequency;
+            BelowLengthEstimate = belowLengthEstimate;
         }
 
         internal string Word { get; }
@@ -39,8 +40,15 @@ namespace SwipeType
 
         internal double Frequency { get; }
 
+        private bool BelowLengthEstimate { get; }
+
         private static int Compare(EditDistanceCandidate left, EditDistanceCandidate right)
         {
+            if (left.BelowLengthEstimate != right.BelowLengthEstimate)
+            {
+                return left.BelowLengthEstimate ? 1 : -1;
+            }
+
             int distanceComparison = left.Distance.CompareTo(right.Distance);
             if (distanceComparison != 0)
             {

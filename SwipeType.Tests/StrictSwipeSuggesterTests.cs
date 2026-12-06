@@ -62,15 +62,46 @@ namespace SwipeType.Tests
         }
 
         [TestMethod]
-        public void CustomLayoutRowsBoundTheShortestWord()
+        public void CustomLayoutRowsDeprioritizeShortMatches()
         {
-            // Five row runs in "abcda" make the heuristic reject words shorter than two letters.
+            // Five row runs give an estimated minimum of two letters.
             var layout = new KeyboardLayout("abcd".Select((c, row) => new KeyboardKey(c, 0.0, row)));
             var suggester = new StrictSwipeSuggester(new[] { "a", "aa", "aba", "ada" }, layout);
 
-            CollectionAssert.AreEqual(new[] { "aba", "ada", "aa" }, suggester.GetSuggestions("abcda", 5).ToArray());
+            CollectionAssert.AreEqual(new[] { "aba", "ada", "aa", "a" }, suggester.GetSuggestions("abcda", 5).ToArray());
             CollectionAssert.AreEqual(new[] { "a" }, new StrictSwipeSuggester(new[] { "a" }).GetSuggestions("abcda", 5).ToArray());
             Assert.ThrowsExactly<ArgumentNullException>(() => new StrictSwipeSuggester(new[] { "abc" }, (KeyboardLayout)null!));
+        }
+
+        [TestMethod]
+        public void ExactWordsSurviveCrossRowPaths()
+        {
+            var suggester = new StrictSwipeSuggester(TestData.EnglishDictionary);
+            Assert.AreEqual("mimic", suggester.GetSuggestions("mjijmjiuhgvc", 1).Single());
+        }
+
+        [TestMethod]
+        public void AFullPreferredGroupSkipsDistancesForShorterMatches()
+        {
+            string path = string.Concat(Enumerable.Repeat("qa", 25000));
+            var suggester = new StrictSwipeSuggester(new[] { path[..48000], path });
+
+            Assert.AreEqual(path, suggester.GetSuggestions(path, 1).Single());
+        }
+
+        [TestMethod]
+        public void FullRankingAllocatesForTheEndpointBucket()
+        {
+            var words = Enumerable.Range(0, 10000).Select(i => $"z{i}z").Append("hello").ToArray();
+            var suggester = new StrictSwipeSuggester(words);
+            suggester.GetSuggestions("hello", int.MaxValue);
+
+            long start = GC.GetAllocatedBytesForCurrentThread();
+            var full = suggester.GetSuggestions("hello", int.MaxValue);
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+
+            Assert.AreEqual("hello", full.Single());
+            Assert.IsTrue(allocated < 8192, $"Allocated {allocated} bytes for a one-word bucket.");
         }
 
         [TestMethod]
@@ -89,8 +120,9 @@ namespace SwipeType.Tests
                 string path = word[0] + TestData.CreateString(random, letters, random.Next(0, 12)) + word[^1];
                 int compressedRows = path.Select(c => rows[c]).Where((row, i) => i == 0 || row != rows[path[i - 1]]).Count();
                 string[] expected = words
-                    .Where(w => w[0] == path[0] && w[^1] == path[^1] && w.Length >= compressedRows - 3 && IsSubsequence(CollapseRepeats(w), path))
-                    .OrderBy(w => TestData.Distance(path, w))
+                    .Where(w => w[0] == path[0] && w[^1] == path[^1] && IsSubsequence(CollapseRepeats(w), path))
+                    .OrderByDescending(w => w.Length >= compressedRows - 3)
+                    .ThenBy(w => TestData.Distance(path, w))
                     .ThenByDescending(w => frequencies.TryGetValue(w, out double frequency) ? frequency : 0.0)
                     .ThenBy(w => w, StringComparer.Ordinal)
                     .ToArray();

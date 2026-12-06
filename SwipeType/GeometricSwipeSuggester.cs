@@ -25,8 +25,9 @@ namespace SwipeType
     /// </summary>
     /// <remarks>
     /// Path characters outside the layout are ignored; words containing them may be omitted.
-    /// Ordered matches with matching endpoints rank first, exact keys before nearby ones;
-    /// then come geometric score with the optional frequency boost, edit distance, and ordinal spelling.
+    /// Exact ordered matches with matching endpoints rank first; below the estimated minimum length, only if the path
+    /// follows their key transitions. Inexact matches are dropped only below a conservative length bound.
+    /// Within each class, words are ranked by geometric score with the optional frequency boost, then edit distance and spelling.
     /// </remarks>
     public sealed class GeometricSwipeSuggester : SwipeSuggester
     {
@@ -36,8 +37,8 @@ namespace SwipeType
         private const double EndpointWeight = 1.5;
         private const double LengthDifferenceWeight = 0.08;
         private const double UnsupportedCharacterCost = 2.0;
-        private const double EndpointCandidateRadius = 1.25;
-        private const double OrderedMatchRadius = 1.25;
+        private const double NearbyKeyRadius = 1.25;
+        private const double HalfKeyWidth = 0.5;
         private const double ExactOrderedMatchBoost = 2.0;
         private const double NearbyOrderedMatchBoost = 1.0;
         private const double OrderedMatchLetterBoost = 0.1;
@@ -122,46 +123,69 @@ namespace SwipeType
 
         private List<ScoredWord> GetTopSuggestions(string path, int[] pathKeyIndexes, int count)
         {
-            WordEntry[] candidates = GetCandidates(path);
-            if (candidates.Length == 0)
+            List<WordEntry[]> endpointBuckets = GetEndpointBuckets(path);
+            if (endpointBuckets.Count == 0)
             {
                 return new List<ScoredWord>();
             }
 
-            count = Math.Min(count, candidates.Length);
-            var candidateRanks = new byte[candidates.Length];
-            var candidateCountsByRank = new int[3];
-            for (int i = 0; i < candidates.Length; ++i)
+            // Row crossings can overshoot the estimate, so only the lower bound drops inexact matches.
+            int minimumLength = layout.EstimateMinimumWordLength(path);
+            int lengthLowerBound = layout.EstimateWordLengthLowerBound(path);
+            int maximumLength = path.Length + 2;
+            // Endpoint-only fallback when no neighbor meets the length estimate.
+            if (!endpointBuckets.Any(bucket => bucket.Any(entry =>
+                entry.NormalizedWord.Length >= minimumLength && entry.CollapsedLength <= maximumLength)))
             {
-                int orderedMatchRank = GetOrderedMatchRank(path, pathKeyIndexes, candidates[i].NormalizedWord);
-                candidateRanks[i] = (byte)orderedMatchRank;
-                ++candidateCountsByRank[orderedMatchRank];
+                minimumLength = 0;
+                lengthLowerBound = 0;
+                maximumLength = int.MaxValue;
             }
 
-            // Match class outranks score; stop once the better classes fill the requested count.
+            var matchedLetterEnds = new bool[path.Length];
+            var ranks = new MatchRank[endpointBuckets.Sum(bucket => bucket.Length)];
+            var counts = new int[(int)MatchRank.Rejected];
+            int candidateCount = 0;
+            int index = 0;
+            foreach (WordEntry[] bucket in endpointBuckets)
+            {
+                foreach (WordEntry entry in bucket)
+                {
+                    MatchRank rank = GetMatchRank(path, pathKeyIndexes, entry, minimumLength, lengthLowerBound, maximumLength, matchedLetterEnds);
+                    ranks[index++] = rank;
+                    if (rank != MatchRank.Rejected)
+                    {
+                        ++counts[(int)rank];
+                        ++candidateCount;
+                    }
+                }
+            }
+
             var previousAlignmentRow = new double[path.Length + 1];
             var currentAlignmentRow = new double[path.Length + 1];
             var comparer = new ScoredWordComparer(path);
-            var top = new List<ScoredWord>(count);
+            var top = new List<ScoredWord>(Math.Min(count, candidateCount));
 
-            for (int rank = 0; rank < candidateCountsByRank.Length && top.Count < count; ++rank)
+            // Class outranks score; skip classes that cannot enter the result.
+            for (int rank = 0; rank < counts.Length && top.Count < count; ++rank)
             {
-                int rankCount = Math.Min(count - top.Count, candidateCountsByRank[rank]);
+                int rankCount = Math.Min(count - top.Count, counts[rank]);
                 if (rankCount == 0)
                 {
                     continue;
                 }
 
                 var rankTop = CreateTopCandidateBuffer(rankCount, comparer);
-                for (int i = 0; i < candidates.Length; ++i)
+                index = 0;
+                foreach (WordEntry[] bucket in endpointBuckets)
                 {
-                    if (candidateRanks[i] != rank)
+                    foreach (WordEntry entry in bucket)
                     {
-                        continue;
+                        if (ranks[index++] == (MatchRank)rank)
+                        {
+                            rankTop.Add(ScoreWord(path, pathKeyIndexes, entry, (MatchRank)rank, previousAlignmentRow, currentAlignmentRow));
+                        }
                     }
-
-                    var scoredWord = ScoreWord(path, pathKeyIndexes, candidates[i], rank, previousAlignmentRow, currentAlignmentRow);
-                    rankTop.Add(scoredWord);
                 }
 
                 top.AddRange(rankTop.FinalizeSortedCandidates());
@@ -170,54 +194,89 @@ namespace SwipeType
             return top;
         }
 
-        /// <summary>
-        /// Filters by nearby endpoints and length, falling back to endpoints alone when no length fits.
-        /// </summary>
-        private WordEntry[] GetCandidates(string path)
+        private MatchRank GetMatchRank(string path, int[] pathKeyIndexes, WordEntry entry, int minimumLength, int lengthLowerBound, int maximumLength, bool[] matchedLetterEnds)
         {
-            List<WordEntry[]> endpointBuckets = GetEndpointBuckets(path);
-            int minimumLength = GetMinimumCandidateLength(path);
-            int maximumLength = path.Length + 2;
-            int endpointCount = 0;
-            int lengthCount = 0;
-            foreach (WordEntry[] bucket in endpointBuckets)
+            if (entry.CollapsedLength > maximumLength)
             {
-                endpointCount += bucket.Length;
-                foreach (WordEntry wordEntry in bucket)
+                return MatchRank.Rejected;
+            }
+
+            string word = entry.NormalizedWord;
+            if (IsExactOrderedMatch(path, word))
+            {
+                if (word.Length >= minimumLength)
                 {
-                    if (FitsLength(wordEntry, minimumLength, maximumLength))
-                    {
-                        ++lengthCount;
-                    }
+                    return MatchRank.Exact;
                 }
+
+                return FollowsKeyTransitions(pathKeyIndexes, word, matchedLetterEnds) ? MatchRank.ShortExact : MatchRank.ShortExactWithDetour;
             }
 
-            if (lengthCount == 0)
+            if (word.Length < lengthLowerBound)
             {
-                minimumLength = 0;
-                maximumLength = int.MaxValue;
+                return MatchRank.Rejected;
             }
 
-            var candidates = new WordEntry[lengthCount == 0 ? endpointCount : lengthCount];
-            int index = 0;
-            foreach (WordEntry[] bucket in endpointBuckets)
-            {
-                foreach (WordEntry wordEntry in bucket)
-                {
-                    if (FitsLength(wordEntry, minimumLength, maximumLength))
-                    {
-                        candidates[index++] = wordEntry;
-                    }
-                }
-            }
-
-            return candidates;
+            return HasNearbyOrderedMatch(pathKeyIndexes, word) ? MatchRank.Nearby : MatchRank.Unordered;
         }
 
-        private static bool FitsLength(WordEntry wordEntry, int minimumLength, int maximumLength)
+        // Rejects chance subsequences of long swipes: between matched letters the path may cross only the keys
+        // in between, plus half a key. Any occurrence of a letter may match.
+        private bool FollowsKeyTransitions(int[] pathKeyIndexes, string word, bool[] matchedLetterEnds)
         {
-            // A swipe passes a run of equal letters once, so the upper bound applies to the collapsed length.
-            return wordEntry.NormalizedWord.Length >= minimumLength && wordEntry.CollapsedLength <= maximumLength;
+            // matchedLetterEnds[i]: the letters so far match in order, the current one at i.
+            int from = layout.GetKeyIndex(word[0]);
+            int to = from;
+            bool withinTransition = true;
+            for (int i = 0; i < pathKeyIndexes.Length; ++i)
+            {
+                withinTransition &= IsWithinTransition(pathKeyIndexes[i], from, to);
+                matchedLetterEnds[i] = withinTransition && pathKeyIndexes[i] == to;
+            }
+
+            for (int letter = 1; letter < word.Length; ++letter)
+            {
+                if (word[letter] == word[letter - 1])
+                {
+                    continue;
+                }
+
+                from = to;
+                to = layout.GetKeyIndex(word[letter]);
+                bool matched = false;
+                withinTransition = false;
+                for (int i = 0; i < pathKeyIndexes.Length; ++i)
+                {
+                    // Both letters' keys lie within the transition.
+                    bool previousLetterEnds = matchedLetterEnds[i];
+                    matchedLetterEnds[i] = withinTransition && pathKeyIndexes[i] == to;
+                    matched |= matchedLetterEnds[i];
+                    withinTransition = previousLetterEnds || (withinTransition && IsWithinTransition(pathKeyIndexes[i], from, to));
+                }
+
+                if (!matched)
+                {
+                    return false;
+                }
+            }
+
+            // The path tail must stay within the last transition.
+            withinTransition = false;
+            for (int i = 0; i < pathKeyIndexes.Length; ++i)
+            {
+                withinTransition = matchedLetterEnds[i] || (withinTransition && IsWithinTransition(pathKeyIndexes[i], from, to));
+            }
+
+            return withinTransition;
+        }
+
+        private bool IsWithinTransition(int keyIndex, int fromIndex, int toIndex)
+        {
+            KeyboardKey key = layout.Keys[keyIndex];
+            KeyboardKey from = layout.Keys[fromIndex];
+            KeyboardKey to = layout.Keys[toIndex];
+            return key.X >= Math.Min(from.X, to.X) - HalfKeyWidth && key.X <= Math.Max(from.X, to.X) + HalfKeyWidth &&
+                key.Y >= Math.Min(from.Y, to.Y) - HalfKeyWidth && key.Y <= Math.Max(from.Y, to.Y) + HalfKeyWidth;
         }
 
         private List<WordEntry[]> GetEndpointBuckets(string path)
@@ -231,8 +290,8 @@ namespace SwipeType
                 {
                     char candidateFirst = (char)(bucket.Key >> 16);
                     char candidateLast = (char)bucket.Key;
-                    if (GetKeyDistance(pathFirst, candidateFirst) <= EndpointCandidateRadius &&
-                        GetKeyDistance(pathLast, candidateLast) <= EndpointCandidateRadius)
+                    if (GetKeyDistance(pathFirst, candidateFirst) <= NearbyKeyRadius &&
+                        GetKeyDistance(pathLast, candidateLast) <= NearbyKeyRadius)
                     {
                         buckets.Add(bucket.Value);
                     }
@@ -255,27 +314,7 @@ namespace SwipeType
             return buckets;
         }
 
-        private int GetMinimumCandidateLength(string path)
-        {
-            double previousRow = 0.0;
-            bool hasPreviousRow = false;
-            int compressedRowLength = 0;
-
-            foreach (char c in path)
-            {
-                double row = layout.GetRow(layout.GetKeyIndex(c));
-                if (!hasPreviousRow || row != previousRow)
-                {
-                    ++compressedRowLength;
-                    previousRow = row;
-                    hasPreviousRow = true;
-                }
-            }
-
-            return Math.Max(1, compressedRowLength - 3);
-        }
-
-        private ScoredWord ScoreWord(string path, int[] pathKeyIndexes, WordEntry wordEntry, int orderedMatchRank, double[] previousAlignmentRow, double[] currentAlignmentRow)
+        private ScoredWord ScoreWord(string path, int[] pathKeyIndexes, WordEntry wordEntry, MatchRank orderedMatchRank, double[] previousAlignmentRow, double[] currentAlignmentRow)
         {
             string word = wordEntry.NormalizedWord;
             double alignmentScore = GetAlignmentScore(pathKeyIndexes, word, previousAlignmentRow, currentAlignmentRow);
@@ -285,7 +324,7 @@ namespace SwipeType
             double frequencyScore = -FrequencyWeight * wordEntry.FrequencyBoost;
 
             double score = alignmentScore + endpointScore + lengthScore + orderedMatchScore + frequencyScore;
-            return new ScoredWord(wordEntry.Word, word, score, orderedMatchRank);
+            return new ScoredWord(wordEntry.Word, word, score);
         }
 
         private double GetAlignmentScore(int[] pathKeyIndexes, string word, double[] previousAlignmentRow, double[] currentAlignmentRow)
@@ -329,33 +368,14 @@ namespace SwipeType
             return previous[pathKeyIndexes.Length];
         }
 
-        private int GetOrderedMatchRank(string path, int[] pathKeyIndexes, string word)
+        private static double GetOrderedMatchBoost(MatchRank orderedMatchRank, int wordLength)
         {
-            bool exactEndpointMatch = path[0] == word[0] && path[path.Length - 1] == word[word.Length - 1];
-            if (exactEndpointMatch && HasOrderedMatch(pathKeyIndexes, word, 0.0))
-            {
-                return 0;
-            }
-
-            bool nearbyEndpointMatch =
-                GetKeyDistance(path[0], word[0]) <= OrderedMatchRadius &&
-                GetKeyDistance(path[path.Length - 1], word[word.Length - 1]) <= OrderedMatchRadius;
-            if (nearbyEndpointMatch && HasOrderedMatch(pathKeyIndexes, word, OrderedMatchRadius))
-            {
-                return 1;
-            }
-
-            return 2;
-        }
-
-        private static double GetOrderedMatchBoost(int orderedMatchRank, int wordLength)
-        {
-            if (orderedMatchRank == 0)
+            if (orderedMatchRank == MatchRank.Exact || orderedMatchRank == MatchRank.ShortExact)
             {
                 return ExactOrderedMatchBoost + (OrderedMatchLetterBoost * wordLength);
             }
 
-            if (orderedMatchRank == 1)
+            if (orderedMatchRank == MatchRank.Nearby)
             {
                 return NearbyOrderedMatchBoost + (OrderedMatchLetterBoost * wordLength);
             }
@@ -363,7 +383,7 @@ namespace SwipeType
             return 0.0;
         }
 
-        private bool HasOrderedMatch(int[] pathKeyIndexes, string word, double radius)
+        private bool HasNearbyOrderedMatch(int[] pathKeyIndexes, string word)
         {
             int pathIndex = 0;
             for (int i = 0; i < word.Length; ++i)
@@ -378,7 +398,7 @@ namespace SwipeType
                 bool found = false;
                 while (pathIndex < pathKeyIndexes.Length)
                 {
-                    if (GetKeyDistance(pathKeyIndexes[pathIndex], wordKeyIndex) <= radius)
+                    if (GetKeyDistance(pathKeyIndexes[pathIndex], wordKeyIndex) <= NearbyKeyRadius)
                     {
                         found = true;
                         ++pathIndex;
@@ -476,7 +496,7 @@ namespace SwipeType
             for (int first = 0; first < layout.Count; ++first)
             {
                 nearbyKeys[first] = Enumerable.Range(0, layout.Count)
-                    .Where(second => layout.GetDistance(first, second) <= EndpointCandidateRadius)
+                    .Where(second => layout.GetDistance(first, second) <= NearbyKeyRadius)
                     .Select(layout.GetCharacter)
                     .ToArray();
             }
@@ -484,14 +504,23 @@ namespace SwipeType
             return nearbyKeys;
         }
 
+        private enum MatchRank : byte
+        {
+            Exact,
+            ShortExact,
+            Nearby,
+            ShortExactWithDetour,
+            Unordered,
+            Rejected
+        }
+
         private readonly struct ScoredWord
         {
-            internal ScoredWord(string word, string normalizedWord, double score, int orderedMatchRank)
+            internal ScoredWord(string word, string normalizedWord, double score)
             {
                 Word = word;
                 NormalizedWord = normalizedWord;
                 Score = score;
-                OrderedMatchRank = orderedMatchRank;
             }
 
             internal string Word { get; }
@@ -499,8 +528,6 @@ namespace SwipeType
             internal string NormalizedWord { get; }
 
             internal double Score { get; }
-
-            internal int OrderedMatchRank { get; }
         }
 
         /// <summary>
@@ -518,12 +545,6 @@ namespace SwipeType
 
             public int Compare(ScoredWord left, ScoredWord right)
             {
-                int orderedMatchComparison = left.OrderedMatchRank.CompareTo(right.OrderedMatchRank);
-                if (orderedMatchComparison != 0)
-                {
-                    return orderedMatchComparison;
-                }
-
                 int scoreComparison = left.Score.CompareTo(right.Score);
                 if (scoreComparison != 0)
                 {

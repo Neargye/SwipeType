@@ -25,8 +25,8 @@ namespace SwipeType
     /// and last letters as the path. A doubled letter needs to appear in the path only once.
     /// </summary>
     /// <remarks>
-    /// Matching words are ranked by Damerau-Levenshtein distance to the path, then by frequency, then by
-    /// ordinal spelling. Letters must match after case normalization; layout rows provide a heuristic length filter.
+    /// Words that meet the layout's estimated minimum length rank first. Within each group, words are ranked by
+    /// Damerau-Levenshtein distance to the path, then by frequency, then by ordinal spelling.
     /// </remarks>
     public sealed class StrictSwipeSuggester : SwipeSuggester
     {
@@ -61,7 +61,7 @@ namespace SwipeType
         /// Initializes a strict suggester for a custom keyboard layout.
         /// </summary>
         /// <param name="words">The dictionary of words. Blank entries are ignored.</param>
-        /// <param name="layout">Layout whose rows (<see cref="KeyboardKey.Y"/>) are used to filter candidates by length.</param>
+        /// <param name="layout">Layout whose rows (<see cref="KeyboardKey.Y"/>) are used to estimate word length.</param>
         /// <exception cref="ArgumentNullException"><paramref name="words"/> or <paramref name="layout"/> is null.</exception>
         public StrictSwipeSuggester(IEnumerable<string> words, KeyboardLayout layout)
             : this(words, layout, NoFrequencies) { }
@@ -70,7 +70,7 @@ namespace SwipeType
         /// Initializes a strict suggester for a custom layout with word frequencies.
         /// </summary>
         /// <param name="words">The dictionary of words. Blank entries are ignored.</param>
-        /// <param name="layout">Layout whose rows (<see cref="KeyboardKey.Y"/>) are used to filter candidates by length.</param>
+        /// <param name="layout">Layout whose rows (<see cref="KeyboardKey.Y"/>) are used to estimate word length.</param>
         /// <param name="wordFrequencies">
         /// Word frequencies, matched case-insensitively, that order words with equal edit distance.
         /// All values must be finite and non-negative; valid entries outside <paramref name="words"/> do not affect ranking.
@@ -94,73 +94,38 @@ namespace SwipeType
                 return Array.Empty<string>();
             }
 
-            int minimumWordLength = GetMinimumWordLength(path);
+            int minimumWordLength = layout.EstimateMinimumWordLength(path);
             var workspace = new TextDistance.Workspace();
-            var top = CreateTopCandidateBuffer(maxCount, EditDistanceCandidate.Comparer);
-            foreach (WordEntry wordEntry in candidates)
+            var top = CreateTopCandidateBuffer(Math.Min(maxCount, candidates.Length), EditDistanceCandidate.Comparer);
+            AddMatches(belowEstimate: false);
+            if (!top.IsFull && minimumWordLength > 1)
             {
-                if (wordEntry.NormalizedWord.Length >= minimumWordLength && Match(path, wordEntry.NormalizedWord))
-                {
-                    top.Add(new EditDistanceCandidate(wordEntry.Word, workspace.GetDistance(path, wordEntry.NormalizedWord), wordEntry.Frequency));
-                }
+                AddMatches(belowEstimate: true);
             }
 
             return top.FinalizeSortedCandidates().Select(x => x.Word).ToArray();
+
+            void AddMatches(bool belowEstimate)
+            {
+                foreach (WordEntry entry in candidates)
+                {
+                    string word = entry.NormalizedWord;
+                    if ((word.Length < minimumWordLength) != belowEstimate || !IsExactOrderedMatch(path, word))
+                    {
+                        continue;
+                    }
+
+                    // When full, the worst candidate is from the current group.
+                    int bound = top.IsFull ? top.Worst.Distance : int.MaxValue;
+                    int distance = workspace.GetDistance(path, word, bound);
+                    top.Add(new EditDistanceCandidate(entry.Word, distance, entry.Frequency, belowEstimate));
+                }
+            }
         }
 
         private static int GetEndpointKey(char first, char last)
         {
             return (first << 16) | last;
-        }
-
-        /// <summary>
-        /// Matches letters in path order, allowing repeated letters to share one path character.
-        /// </summary>
-        private static bool Match(string path, string word)
-        {
-            int i = 0;
-            foreach (char c in path)
-            {
-                while (i < word.Length && c == word[i])
-                {
-                    ++i;
-                }
-
-                if (i == word.Length)
-                {
-                    return true;
-                }
-            }
-
-            return i == word.Length;
-        }
-
-        /// <summary>
-        /// Estimates the minimum word length from keyboard row transitions.
-        /// </summary>
-        private int GetMinimumWordLength(string path)
-        {
-            double previousRow = 0.0;
-            bool hasPreviousRow = false;
-            int compressedRowLength = 0;
-            foreach (char c in path)
-            {
-                int keyIndex = layout.GetKeyIndex(c);
-                if (keyIndex < 0)
-                {
-                    continue;
-                }
-
-                double row = layout.GetRow(keyIndex);
-                if (!hasPreviousRow || row != previousRow)
-                {
-                    ++compressedRowLength;
-                    previousRow = row;
-                    hasPreviousRow = true;
-                }
-            }
-
-            return Math.Max(0, compressedRowLength - 3);
         }
     }
 }

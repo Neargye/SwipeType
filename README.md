@@ -24,7 +24,7 @@ Results are ordered best first, with at most the requested count. Matching ignor
 | Type | Use it when |
 | --- | --- |
 | `GeometricSwipeSuggester` | Recommended for swipe input. Uses key positions to tolerate imprecise paths; QWERTY by default. |
-| `StrictSwipeSuggester` | Fast, strict matching: same first and last letters, word letters in path order, plus a layout-based length filter. |
+| `StrictSwipeSuggester` | Fast, strict matching with the same first and last letters and word letters in path order. Words that meet the layout's estimated minimum length rank first. |
 | `EditDistanceSwipeSuggester` | Matches by edit distance without a keyboard layout. Slow on large dictionaries. |
 
 Instances can be reused across threads.

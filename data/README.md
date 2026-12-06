@@ -17,4 +17,4 @@ References:
 expected_word<TAB>swipe_path
 ```
 
-The eight rows are smoke tests, not evidence of accuracy on real user input.
+The 15 regression cases include seven synthetic swipes drawn in straight lines between QWERTY key centers. Use recorded gestures to evaluate accuracy on real input.

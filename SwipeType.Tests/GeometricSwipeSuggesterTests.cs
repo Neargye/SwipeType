@@ -63,6 +63,33 @@ namespace SwipeType.Tests
         }
 
         [TestMethod]
+        public void AShortExactWordWithADetourFollowsNearbyOrderedMatches()
+        {
+            var suggester = new GeometricSwipeSuggester(new[] { "as", "aqzqza" });
+
+            CollectionAssert.AreEqual(new[] { "aqzqza", "as" }, suggester.GetSuggestions("aqzqzqs", 2).ToArray());
+        }
+
+        [TestMethod]
+        public void AShortExactWordMayFollowItsTransitionsThroughALaterOccurrenceOfALetter()
+        {
+            // "gun" follows g-u-n when matched at the last "u".
+            var suggester = new GeometricSwipeSuggester(new[] { "gun", "gyhjhn" });
+
+            CollectionAssert.AreEqual(new[] { "gun", "gyhjhn" }, suggester.GetSuggestions("gugugugun", 2).ToArray());
+        }
+
+        [TestMethod]
+        [DataRow("mjujmjiuhgvc", "mimic")]
+        [DataRow("mjujnjijmjujm", "minimum")]
+        public void ImpreciseSwipesKeepWordsBelowTheEstimatedMinimumLength(string path, string word)
+        {
+            // Middle-row crossings push the estimate past the word length.
+            Assert.IsTrue(KeyboardLayout.Qwerty.EstimateMinimumWordLength(path) > word.Length);
+            AssertInTop(new GeometricSwipeSuggester(TestData.EnglishDictionary), path, word, 5);
+        }
+
+        [TestMethod]
         public void DoubledLettersNeedOnlyOnePass()
         {
             AssertInTop(new GeometricSwipeSuggester(TestData.EnglishDictionary), "heqerqlo", "hello", 3);
@@ -201,8 +228,7 @@ namespace SwipeType.Tests
         [TestMethod]
         public void EditDistanceBreaksExactScoreTies()
         {
-            // 'b' and 'c' share a position, so "abd" and "acd" have identical geometric scores for any path.
-            // Ordinal spelling would put "abd" first; the edit distance to the path must win.
+            // 'b' and 'c' share a position, so both words tie as nearby matches.
             var layout = new[]
             {
                 new KeyboardKey('a', 0.0, 0.0),
@@ -210,10 +236,16 @@ namespace SwipeType.Tests
                 new KeyboardKey('c', 1.0, 0.0),
                 new KeyboardKey('d', 2.0, 0.0)
             };
-            var suggester = new GeometricSwipeSuggester(new[] { "abd", "acd" }, new KeyboardLayout(layout));
+            var words = new[] { "abd", "acd" };
+            var keyboard = new KeyboardLayout(layout);
+            var suggester = new GeometricSwipeSuggester(words, keyboard);
 
-            CollectionAssert.AreEqual(new[] { "acd", "abd" }, suggester.GetSuggestions("acd", 2).ToArray());
-            CollectionAssert.AreEqual(new[] { "acd" }, suggester.GetSuggestions("acd", 1).ToArray());
+            CollectionAssert.AreEqual(new[] { "acd", "abd" }, suggester.GetSuggestions("ccd", 2).ToArray());
+            CollectionAssert.AreEqual(new[] { "acd" }, suggester.GetSuggestions("ccd", 1).ToArray());
+
+            // Only the real 'c' key matches exactly, even if "abd" is more frequent.
+            var frequent = new GeometricSwipeSuggester(words, keyboard, new Dictionary<string, double> { ["abd"] = 1000 });
+            CollectionAssert.AreEqual(new[] { "acd", "abd" }, frequent.GetSuggestions("acd", 2).ToArray());
         }
 
         [TestMethod]

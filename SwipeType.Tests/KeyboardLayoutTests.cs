@@ -51,6 +51,31 @@ namespace SwipeType.Tests
         }
 
         [TestMethod]
+        public void LengthLowerBoundSkipsRowRunsMadeOnlyByCrossingRows()
+        {
+            KeyboardLayout layout = KeyboardLayout.Qwerty;
+
+            // Every run counts.
+            Assert.AreEqual(3, layout.EstimateMinimumWordLength("qwasqwasqwas"));
+            Assert.AreEqual(3, layout.EstimateWordLengthLowerBound("qwasqwasqwas"));
+
+            // "mimic": pass-through and zigzag runs are skipped.
+            Assert.AreEqual(6, layout.EstimateMinimumWordLength("mjijmjiuhgvc"));
+            Assert.AreEqual(1, layout.EstimateWordLengthLowerBound("mjijmjiuhgvc"));
+
+            // Skips pass-through "d", "g", "s"; ignores keys outside the layout.
+            Assert.AreEqual(4, layout.EstimateMinimumWordLength("qwer1dcvb2gtrewsxz"));
+            Assert.AreEqual(1, layout.EstimateWordLengthLowerBound("qwer1dcvb2gtrewsxz"));
+
+            var random = new Random(5113);
+            for (int iteration = 0; iteration < 500; ++iteration)
+            {
+                string path = TestData.CreateString(random, TestData.QwertyLetters, random.Next(1, 40));
+                Assert.IsTrue(layout.EstimateWordLengthLowerBound(path) <= layout.EstimateMinimumWordLength(path), $"Path '{path}'.");
+            }
+        }
+
+        [TestMethod]
         public void KeyboardKeysCompareByCharacterAndPosition()
         {
             var key = new KeyboardKey('q', 0.0, 1.0);

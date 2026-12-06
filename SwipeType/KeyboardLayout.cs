@@ -119,9 +119,73 @@ namespace SwipeType
             return char.ToLowerInvariant(char.ToUpperInvariant(char.ToLowerInvariant(character)));
         }
 
-        internal double GetRow(int keyIndex)
+        internal int EstimateMinimumWordLength(string path)
         {
-            return keys[keyIndex].Y;
+            double previousRow = double.NaN;
+            int rowRuns = 0;
+            foreach (char c in path)
+            {
+                int index = GetKeyIndex(c);
+                if (index >= 0 && keys[index].Y != previousRow)
+                {
+                    ++rowRuns;
+                    previousRow = keys[index].Y;
+                }
+            }
+
+            return Math.Max(1, rowRuns - 3);
+        }
+
+        /// <summary>
+        /// A lower bound for <see cref="EstimateMinimumWordLength"/> that also skips row runs a stroke can make
+        /// between letters: rows passed through and single-key zigzags across a row boundary.
+        /// </summary>
+        internal int EstimateWordLengthLowerBound(string path)
+        {
+            double previousRow = double.NaN;
+            double runRow = double.NaN;
+            int runLength = 0;
+            int letterRuns = 0;
+            foreach (char c in path)
+            {
+                int index = GetKeyIndex(c);
+                if (index < 0)
+                {
+                    continue;
+                }
+
+                double row = keys[index].Y;
+                if (row == runRow)
+                {
+                    ++runLength;
+                    continue;
+                }
+
+                // The first run always holds the first letter.
+                if (runLength > 0 && (double.IsNaN(previousRow) || MayHoldALetter(previousRow, runRow, row, runLength)))
+                {
+                    ++letterRuns;
+                }
+
+                previousRow = runRow;
+                runRow = row;
+                runLength = 1;
+            }
+
+            // The last run holds the last letter.
+            if (runLength > 0)
+            {
+                ++letterRuns;
+            }
+
+            return Math.Max(1, letterRuns - 3);
+        }
+
+        private static bool MayHoldALetter(double previousRow, double row, double nextRow, int runLength)
+        {
+            bool passesThrough = (previousRow < row && row < nextRow) || (previousRow > row && row > nextRow);
+            bool zigzags = runLength == 1 && previousRow == nextRow;
+            return !passesThrough && !zigzags;
         }
 
         internal double GetDistance(int firstIndex, int secondIndex)

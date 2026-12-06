@@ -140,6 +140,31 @@ namespace SwipeType
             return lower;
         }
 
+        private protected static bool IsExactOrderedMatch(string path, string word)
+        {
+            if (path[0] != word[0] || path[path.Length - 1] != word[word.Length - 1])
+            {
+                return false;
+            }
+
+            int i = 0;
+            foreach (char c in path)
+            {
+                // One visit to a key can match a run of repeated letters.
+                while (i < word.Length && c == word[i])
+                {
+                    ++i;
+                }
+
+                if (i == word.Length)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         private static void ApplyFrequencyBoosts(IReadOnlyList<WordEntry> entries, HashSet<string> dictionaryWords, IReadOnlyDictionary<string, double> wordFrequencies)
         {
             var frequencies = new Dictionary<string, double>(StringComparer.Ordinal);
