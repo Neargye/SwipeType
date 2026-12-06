@@ -39,7 +39,7 @@ namespace SwipeType
         /// <param name="keys">The keys of the layout.</param>
         /// <exception cref="ArgumentNullException"><paramref name="keys"/> is null.</exception>
         /// <exception cref="ArgumentException">
-        /// <paramref name="keys"/> is empty, contains a whitespace key, or contains duplicate keys after lower-casing.
+        /// <paramref name="keys"/> is empty, contains a whitespace key, or contains duplicate keys after case normalization.
         /// </exception>
         /// <exception cref="ArgumentOutOfRangeException">A key coordinate is NaN or infinite.</exception>
         public KeyboardLayout(IEnumerable<KeyboardKey> keys)
@@ -64,7 +64,7 @@ namespace SwipeType
                     throw new ArgumentException("Keyboard keys must not be whitespace characters.", nameof(keys));
                 }
 
-                char normalizedKey = char.ToLowerInvariant(key.Character);
+                char normalizedKey = NormalizeKey(key.Character);
                 if (keyIndexes.ContainsKey(normalizedKey))
                 {
                     throw new ArgumentException($"Keyboard layout contains duplicate key '{normalizedKey}'.", nameof(keys));
@@ -111,7 +111,12 @@ namespace SwipeType
 
         internal char GetCharacter(int keyIndex)
         {
-            return char.ToLowerInvariant(keys[keyIndex].Character);
+            return NormalizeKey(keys[keyIndex].Character);
+        }
+
+        private static char NormalizeKey(char character)
+        {
+            return char.ToLowerInvariant(char.ToUpperInvariant(char.ToLowerInvariant(character)));
         }
 
         internal double GetRow(int keyIndex)

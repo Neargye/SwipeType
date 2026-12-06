@@ -16,7 +16,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 
 namespace SwipeType
@@ -128,7 +127,17 @@ namespace SwipeType
 
         internal static string NormalizeWord(string value)
         {
-            return value.Trim().ToLower(CultureInfo.InvariantCulture);
+            string lower = value.Trim().ToLowerInvariant();
+            foreach (char c in lower)
+            {
+                if (c > 127)
+                {
+                    // Also fold lowercase variants with the same uppercase form, such as σ and ς.
+                    return lower.ToUpperInvariant().ToLowerInvariant();
+                }
+            }
+
+            return lower;
         }
 
         private static void ApplyFrequencyBoosts(IReadOnlyList<WordEntry> entries, HashSet<string> dictionaryWords, IReadOnlyDictionary<string, double> wordFrequencies)

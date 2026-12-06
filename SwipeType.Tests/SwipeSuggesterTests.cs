@@ -79,6 +79,29 @@ namespace SwipeType.Tests
         }
 
         [TestMethod]
+        public void GreekSigmaVariantsAgreeAcrossWordsPathsFrequenciesAndLayout()
+        {
+            var layout = new KeyboardLayout("φοως".Select((c, i) => new KeyboardKey(c, i, 0)));
+            var words = new[] { "ΦΟΣ", "ΦΩΣ", "φως" };
+            var frequencies = new Dictionary<string, double> { ["φως"] = 10 };
+            SwipeSuggester[] suggesters =
+            {
+                new GeometricSwipeSuggester(words, layout, frequencies),
+                new StrictSwipeSuggester(words, layout, frequencies),
+                new EditDistanceSwipeSuggester(words, frequencies)
+            };
+
+            foreach (SwipeSuggester suggester in suggesters)
+            {
+                CollectionAssert.AreEqual(new[] { "ΦΟΣ", "ΦΩΣ" }, suggester.Words.ToArray());
+                Assert.AreEqual("ΦΩΣ", suggester.GetSuggestions("φως", 1).Single());
+                Assert.AreEqual("ΦΩΣ", suggester.GetSuggestions("φοωσ", 1).Single());
+            }
+
+            Assert.ThrowsExactly<ArgumentException>(() => new KeyboardLayout(new[] { new KeyboardKey('ς', 0, 0), new KeyboardKey('Σ', 1, 0) }));
+        }
+
+        [TestMethod]
         [DataRow(nameof(StrictSwipeSuggester))]
         [DataRow(nameof(EditDistanceSwipeSuggester))]
         public void FrequencyKeysThatDifferOnlyInCaseUseTheLargestValue(string kind)
