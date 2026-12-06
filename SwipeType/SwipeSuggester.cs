@@ -120,6 +120,18 @@ namespace SwipeType
         /// </summary>
         private protected abstract IReadOnlyList<string> GetSuggestionsCore(string path, int maxCount);
 
+        private protected static int GetEndpointKey(char first, char last)
+        {
+            return (first << 16) | last;
+        }
+
+        private protected Dictionary<int, WordEntry[]> GroupWordsByEndpoints()
+        {
+            return WordEntries
+                .GroupBy(x => GetEndpointKey(x.NormalizedWord[0], x.NormalizedWord[x.NormalizedWord.Length - 1]))
+                .ToDictionary(x => x.Key, x => x.ToArray());
+        }
+
         private protected TopCandidateBuffer<T> CreateTopCandidateBuffer<T>(int count, IComparer<T> comparer)
         {
             return new TopCandidateBuffer<T>(count, comparer, Math.Min(count, WordEntries.Length));
@@ -222,50 +234,6 @@ namespace SwipeType
             return value < 1e-8 ? value * (1.0 - (0.5 * value)) : Math.Log(1.0 + value);
         }
 
-        private static void SiftWorstCandidateUp<T>(List<T> candidates, int index, IComparer<T> comparer)
-        {
-            while (index > 0)
-            {
-                int parentIndex = (index - 1) / 2;
-                if (comparer.Compare(candidates[parentIndex], candidates[index]) >= 0)
-                {
-                    break;
-                }
-
-                T parent = candidates[parentIndex];
-                candidates[parentIndex] = candidates[index];
-                candidates[index] = parent;
-                index = parentIndex;
-            }
-        }
-
-        private static void SiftWorstCandidateDown<T>(List<T> candidates, IComparer<T> comparer)
-        {
-            int index = 0;
-            while (true)
-            {
-                int leftIndex = (2 * index) + 1;
-                if (leftIndex >= candidates.Count)
-                {
-                    return;
-                }
-
-                int rightIndex = leftIndex + 1;
-                int worstChildIndex = rightIndex < candidates.Count && comparer.Compare(candidates[leftIndex], candidates[rightIndex]) < 0
-                    ? rightIndex
-                    : leftIndex;
-                if (comparer.Compare(candidates[index], candidates[worstChildIndex]) >= 0)
-                {
-                    return;
-                }
-
-                T current = candidates[index];
-                candidates[index] = candidates[worstChildIndex];
-                candidates[worstChildIndex] = current;
-                index = worstChildIndex;
-            }
-        }
-
         /// <summary>
         /// Maintains a max-heap containing the best bounded candidate set.
         /// </summary>
@@ -304,12 +272,12 @@ namespace SwipeType
                 if (candidates.Count < count)
                 {
                     candidates.Add(candidate);
-                    SiftWorstCandidateUp(candidates, candidates.Count - 1, comparer);
+                    SiftUp(candidates.Count - 1);
                 }
                 else if (comparer.Compare(candidate, candidates[0]) < 0)
                 {
                     candidates[0] = candidate;
-                    SiftWorstCandidateDown(candidates, comparer);
+                    SiftDown();
                 }
             }
 
@@ -317,6 +285,53 @@ namespace SwipeType
             {
                 candidates.Sort(comparer);
                 return candidates;
+            }
+
+            private void SiftUp(int index)
+            {
+                while (index > 0)
+                {
+                    int parentIndex = (index - 1) / 2;
+                    if (comparer.Compare(candidates[parentIndex], candidates[index]) >= 0)
+                    {
+                        break;
+                    }
+
+                    Swap(parentIndex, index);
+                    index = parentIndex;
+                }
+            }
+
+            private void SiftDown()
+            {
+                int index = 0;
+                while (true)
+                {
+                    int leftIndex = (2 * index) + 1;
+                    if (leftIndex >= candidates.Count)
+                    {
+                        return;
+                    }
+
+                    int rightIndex = leftIndex + 1;
+                    int worstChildIndex = rightIndex < candidates.Count && comparer.Compare(candidates[leftIndex], candidates[rightIndex]) < 0
+                        ? rightIndex
+                        : leftIndex;
+                    if (comparer.Compare(candidates[index], candidates[worstChildIndex]) >= 0)
+                    {
+                        return;
+                    }
+
+                    Swap(index, worstChildIndex);
+                    index = worstChildIndex;
+                }
+            }
+
+            private void Swap(int first, int second)
+            {
+                T temp = candidates[first];
+                candidates[first] = candidates[second];
+                candidates[second] = temp;
             }
         }
 

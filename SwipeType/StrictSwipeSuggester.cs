@@ -82,9 +82,7 @@ namespace SwipeType
             : base(words, wordFrequencies)
         {
             this.layout = layout ?? throw new ArgumentNullException(nameof(layout));
-            candidatesByEndpoint = WordEntries
-                .GroupBy(x => GetEndpointKey(x.NormalizedWord[0], x.NormalizedWord[x.NormalizedWord.Length - 1]))
-                .ToDictionary(x => x.Key, x => x.ToArray());
+            candidatesByEndpoint = GroupWordsByEndpoints();
         }
 
         private protected override IReadOnlyList<string> GetSuggestionsCore(string path, int maxCount)
@@ -121,11 +119,6 @@ namespace SwipeType
                     top.Add(new EditDistanceCandidate(entry.Word, distance, entry.Frequency, belowEstimate));
                 }
             }
-        }
-
-        private static int GetEndpointKey(char first, char last)
-        {
-            return (first << 16) | last;
         }
     }
 }

@@ -29,6 +29,7 @@ namespace SwipeType
     public sealed class KeyboardLayout
     {
         private const int MaximumCachedKeyCount = 256;
+        private const int RowRunsWithoutLetters = 3;
 
         private readonly Dictionary<char, int> keyIndexes = new Dictionary<char, int>();
         private readonly KeyboardKey[] keys;
@@ -133,7 +134,7 @@ namespace SwipeType
                 }
             }
 
-            return Math.Max(1, rowRuns - 3);
+            return Math.Max(1, rowRuns - RowRunsWithoutLetters);
         }
 
         /// <summary>
@@ -178,7 +179,7 @@ namespace SwipeType
                 ++letterRuns;
             }
 
-            return Math.Max(1, letterRuns - 3);
+            return Math.Max(1, letterRuns - RowRunsWithoutLetters);
         }
 
         private static bool MayHoldALetter(double previousRow, double row, double nextRow, int runLength)

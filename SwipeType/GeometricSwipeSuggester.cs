@@ -99,9 +99,7 @@ namespace SwipeType
         {
             this.layout = layout ?? throw new ArgumentNullException(nameof(layout));
             nearbyKeys = layout.Distances == null ? null : CreateNearbyKeys(layout);
-            candidatesByEndpoint = WordEntries
-                .GroupBy(x => GetEndpointKey(x.NormalizedWord[0], x.NormalizedWord[x.NormalizedWord.Length - 1]))
-                .ToDictionary(x => x.Key, x => x.ToArray());
+            candidatesByEndpoint = GroupWordsByEndpoints();
         }
 
         private protected override IReadOnlyList<string> GetSuggestionsCore(string path, int maxCount)
@@ -124,8 +122,8 @@ namespace SwipeType
 
         private List<ScoredWord> GetTopSuggestions(string path, int[] pathKeyIndexes, int count)
         {
-            List<WordEntry[]> endpointBuckets = GetEndpointBuckets(path);
-            if (endpointBuckets.Count == 0)
+            List<WordEntry> candidates = GetEndpointCandidates(path);
+            if (candidates.Count == 0)
             {
                 return new List<ScoredWord>();
             }
@@ -135,8 +133,7 @@ namespace SwipeType
             int lengthLowerBound = layout.EstimateWordLengthLowerBound(path);
             int maximumLength = path.Length + 2;
             // If no word fits the length limits, rank every endpoint match.
-            if (!endpointBuckets.Any(bucket => bucket.Any(entry =>
-                entry.NormalizedWord.Length >= minimumLength && entry.CollapsedLength <= maximumLength)))
+            if (!candidates.Any(entry => entry.NormalizedWord.Length >= minimumLength && entry.CollapsedLength <= maximumLength))
             {
                 minimumLength = 0;
                 lengthLowerBound = 0;
@@ -144,28 +141,23 @@ namespace SwipeType
             }
 
             var letterMatchedAt = new bool[path.Length];
-            var ranks = new MatchRank[endpointBuckets.Sum(bucket => bucket.Length)];
+            var ranks = new MatchRank[candidates.Count];
             var counts = new int[(int)MatchRank.Rejected];
-            int candidateCount = 0;
-            int index = 0;
-            foreach (WordEntry[] bucket in endpointBuckets)
+            int acceptedCount = 0;
+            for (int i = 0; i < candidates.Count; ++i)
             {
-                foreach (WordEntry entry in bucket)
+                ranks[i] = GetMatchRank(path, pathKeyIndexes, candidates[i], minimumLength, lengthLowerBound, maximumLength, letterMatchedAt);
+                if (ranks[i] != MatchRank.Rejected)
                 {
-                    MatchRank rank = GetMatchRank(path, pathKeyIndexes, entry, minimumLength, lengthLowerBound, maximumLength, letterMatchedAt);
-                    ranks[index++] = rank;
-                    if (rank != MatchRank.Rejected)
-                    {
-                        ++counts[(int)rank];
-                        ++candidateCount;
-                    }
+                    ++counts[(int)ranks[i]];
+                    ++acceptedCount;
                 }
             }
 
             var previousAlignmentRow = new double[path.Length + 1];
             var currentAlignmentRow = new double[path.Length + 1];
             var comparer = new ScoredWordComparer(path);
-            var top = new List<ScoredWord>(Math.Min(count, candidateCount));
+            var top = new List<ScoredWord>(Math.Min(count, acceptedCount));
 
             // Class outranks score; skip classes that cannot enter the result.
             for (int rank = 0; rank < counts.Length && top.Count < count; ++rank)
@@ -177,15 +169,11 @@ namespace SwipeType
                 }
 
                 var rankTop = CreateTopCandidateBuffer(rankCount, comparer);
-                index = 0;
-                foreach (WordEntry[] bucket in endpointBuckets)
+                for (int i = 0; i < candidates.Count; ++i)
                 {
-                    foreach (WordEntry entry in bucket)
+                    if (ranks[i] == (MatchRank)rank)
                     {
-                        if (ranks[index++] == (MatchRank)rank)
-                        {
-                            rankTop.Add(ScoreWord(path, pathKeyIndexes, entry, (MatchRank)rank, previousAlignmentRow, currentAlignmentRow));
-                        }
+                        rankTop.Add(ScoreWord(path, pathKeyIndexes, candidates[i], (MatchRank)rank, previousAlignmentRow, currentAlignmentRow));
                     }
                 }
 
@@ -277,11 +265,11 @@ namespace SwipeType
                 key.Y >= Math.Min(from.Y, to.Y) - TransitionMargin && key.Y <= Math.Max(from.Y, to.Y) + TransitionMargin;
         }
 
-        private List<WordEntry[]> GetEndpointBuckets(string path)
+        private List<WordEntry> GetEndpointCandidates(string path)
         {
             char pathFirst = path[0];
             char pathLast = path[path.Length - 1];
-            var buckets = new List<WordEntry[]>();
+            var candidates = new List<WordEntry>();
             if (nearbyKeys == null)
             {
                 foreach (var bucket in candidatesByEndpoint)
@@ -291,11 +279,11 @@ namespace SwipeType
                     if (GetKeyDistance(pathFirst, candidateFirst) <= NearbyKeyRadius &&
                         GetKeyDistance(pathLast, candidateLast) <= NearbyKeyRadius)
                     {
-                        buckets.Add(bucket.Value);
+                        candidates.AddRange(bucket.Value);
                     }
                 }
 
-                return buckets;
+                return candidates;
             }
 
             foreach (char first in nearbyKeys[layout.GetKeyIndex(pathFirst)])
@@ -304,12 +292,12 @@ namespace SwipeType
                 {
                     if (candidatesByEndpoint.TryGetValue(GetEndpointKey(first, last), out var bucket))
                     {
-                        buckets.Add(bucket);
+                        candidates.AddRange(bucket);
                     }
                 }
             }
 
-            return buckets;
+            return candidates;
         }
 
         private ScoredWord ScoreWord(string path, int[] pathKeyIndexes, WordEntry wordEntry, MatchRank orderedMatchRank, double[] previousAlignmentRow, double[] currentAlignmentRow)
@@ -339,7 +327,7 @@ namespace SwipeType
 
             for (int i = 1; i <= word.Length; ++i)
             {
-                int wordKeyIndex = GetKeyIndex(word[i - 1]);
+                int wordKeyIndex = layout.GetKeyIndex(word[i - 1]);
 
                 // Repeated letters have a lower omission cost because a swipe may pass their key only once.
                 double missingLetterCost = i > 1 && word[i - 1] == word[i - 2] ? RepeatedLetterCost : MissingLetterCost;
@@ -392,7 +380,7 @@ namespace SwipeType
                     continue;
                 }
 
-                int wordKeyIndex = GetKeyIndex(word[i]);
+                int wordKeyIndex = layout.GetKeyIndex(word[i]);
                 bool found = false;
                 while (pathIndex < pathKeyIndexes.Length)
                 {
@@ -437,11 +425,6 @@ namespace SwipeType
             return layout.GetDistance(firstIndex, secondIndex);
         }
 
-        private int GetKeyIndex(char value)
-        {
-            return layout.GetKeyIndex(value);
-        }
-
         private int[] GetPathKeyIndexes(string path)
         {
             var indexes = new int[path.Length];
@@ -451,11 +434,6 @@ namespace SwipeType
             }
 
             return indexes;
-        }
-
-        private static int GetEndpointKey(char first, char last)
-        {
-            return (first << 16) | last;
         }
 
         private string GetSupportedPath(string path)
